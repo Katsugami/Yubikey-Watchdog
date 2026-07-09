@@ -1,150 +1,275 @@
-# =========================================================
-# YubikeyWatchdog v5.3 - Version ULTIME (UTF-8 garanti)
-# Sans aucun problème d'encodage possible
+﻿# =========================================================
+# YubikeyWatchdog v7.7 - Vérification USB physique pendant la grâce
+# - Base polling v7.6 stable
+# - Messages de log corrigés (process vs clé physique)
+# - Détection USB réelle de la clé Yubikey (VID 1050) pendant
+#   la période de grâce -> logoff immédiat si clé absente
 # =========================================================
 
-$processName = "YubikeyRemovalBehavior"
-$checkInterval = 1
-$intensiveCheckInterval = 0.1
-$maxIntensiveDuration = 0.5
-$newSessionGracePeriod = 2
+# ---------------------------
+# Paramètres configurables
+# ---------------------------
+$processName            = "YubikeyRemovalBehavior"
+$checkInterval          = 1        # secondes entre chaque scan en régime normal
+$intensiveCheckInterval = 0.1       # secondes entre chaque scan pendant la période de grâce
+$newSessionGracePeriod  = 5         # secondes avant de considérer l'absence comme confirmée
+$ghostRemovalDelay      = 5         # secondes après la fin de grâce avant de retirer la session du suivi
+$summaryInterval        = 300       # secondes entre chaque résumé
+$logRetentionDays       = 30
 
+# VID Yubico = 1050 (utilisé pour la détection USB physique)
+$yubicoVendorId         = "VID_1050"
+
+$logFolder    = "C:\ProgramData\YubikeyWatchdog"
+$todayLogFile = "$logFolder\watchdog_$(Get-Date -Format 'yyyy-MM-dd').log"
+
+# État des sessions (clé = SessionId)
 $sessionState = @{}
-$logFolder = "C:\ProgramData\YubikeyWatchdog"
-$logFile = "$logFolder\watchdog.log"
 
-# Créer le dossier et le fichier log en UTF-8
-if (-not (Test-Path $logFolder)) {
-    New-Item -ItemType Directory -Path $logFolder -Force | Out-Null
-}
-if (-not (Test-Path $logFile)) {
-    [System.IO.File]::WriteAllText($logFile, "", [System.Text.Encoding]::UTF8)
-}
+# =========================
+# FONCTIONS
+# =========================
 
-# Fonction d'écriture de logs (UTF-8 garanti)
 function Write-Log {
-    param ([string]$message)
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $line = "$timestamp $message"
+    param (
+        [Parameter(Mandatory=$true)]
+        [string]$message,
+        [Parameter(Mandatory=$false)]
+        [ValidateSet("Normal", "Warning", "Error")]
+        [string]$Level = "Normal"
+    )
+    try {
+        $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+        $line = "$timestamp [$Level] $message"
 
-    # Écrire en UTF-8 SANS BOM (méthode alternative)
-    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::AppendAllText($logFile, "$line`n", $utf8NoBom)
+        if (-not (Test-Path $logFolder)) {
+            New-Item -ItemType Directory -Path $logFolder -Force | Out-Null
+        }
+        if (-not (Test-Path $todayLogFile)) {
+            [System.IO.File]::WriteAllText($todayLogFile, "", [System.Text.Encoding]::UTF8)
+        }
 
-    # Afficher en UTF-8 dans la console
-    Write-Host $line -Encoding UTF8
+        $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::AppendAllText($todayLogFile, "$line`n", $utf8NoBom)
+
+        switch ($Level) {
+            "Error"   { Write-Host $line -ForegroundColor Red }
+            "Warning" { Write-Host $line -ForegroundColor Yellow }
+            default   { Write-Host $line -ForegroundColor White }
+        }
+    }
+    catch {
+        Write-Host "[ERREUR CRITIQUE] Impossible d'écrire dans les logs : $_" -ForegroundColor Red
+    }
 }
 
-Write-Log "YubikeyWatchdog v5.3 demarre - surveillance ultra-rapide de $processName"
+function Get-ProcessUser {
+    param([int]$ProcessId)
+    try {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+        if ($process) {
+            $ownerInfo = Invoke-CimMethod -InputObject $process -MethodName GetOwner
+            if ($ownerInfo.ReturnValue -eq 0) {
+                return $ownerInfo.User
+            }
+        }
+        return "Inconnu"
+    }
+    catch {
+        return "Erreur"
+    }
+}
+
+function Test-YubikeyPresent {
+    # Vérifie la présence physique d'un périphérique USB Yubico (VID_1050)
+    try {
+        $devices = Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+                   Where-Object { $_.InstanceId -like "*$yubicoVendorId*" }
+        return [bool]($devices)
+    }
+    catch {
+        # En cas d'erreur de détection, on considère par sécurité que la clé est présente
+        # pour ne pas déclencher de faux positif de déconnexion
+        Write-Log "[ERREUR] Vérification USB Yubikey impossible : $_" -Level "Error"
+        return $true
+    }
+}
+
+function Invoke-SessionLogoff {
+    param([int]$SessionId)
+    try {
+        $result = & logoff.exe $SessionId 2>&1
+        Write-Log "[ACTION] Logoff déclenché pour Session $SessionId : $result" -Level "Warning"
+        return $true
+    }
+    catch {
+        Write-Log "[ERREUR] Échec du logoff pour Session $SessionId : $_" -Level "Error"
+        return $false
+    }
+}
+
+function Cleanup-OldLogs {
+    try {
+        $logFiles = Get-ChildItem -Path "$logFolder\watchdog_*.log" -ErrorAction SilentlyContinue |
+                    Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$logRetentionDays) }
+
+        foreach ($file in $logFiles) {
+            try {
+                Remove-Item $file.FullName -Force
+                Write-Log "[NETTOYAGE] Suppression du log ancien : $($file.Name)" -Level "Warning"
+            }
+            catch {
+                Write-Log "[ERREUR] Impossible de supprimer $($file.Name) : $_" -Level "Error"
+            }
+        }
+    }
+    catch {
+        Write-Log "[ERREUR CRITIQUE] Nettoyage des logs : $_" -Level "Error"
+    }
+}
 
 # =========================
 # BOUCLE PRINCIPALE
 # =========================
+
+Write-Log "YubikeyWatchdog v7.7 démarré (scan normal=${checkInterval}s / intensif=${intensiveCheckInterval}s)" -Level "Normal"
+
+$lastSummaryTime = Get-Date
+$lastCleanupDay  = (Get-Date).Day
+Cleanup-OldLogs
+
 while ($true) {
-    $now = Get-Date
+    try {
+        $now = Get-Date
+        $activeSessions = @{}
 
-    # Récupérer les processus actifs
-    $currentProcesses = Get-Process -Name $processName -ErrorAction SilentlyContinue
-    $activeSessions = @{}
-    foreach ($proc in $currentProcesses) {
-        $activeSessions[$proc.SessionId] = $true
-    }
+        # 1. Récupérer toutes les sessions avec le processus cible
+        $processes = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+                     Where-Object { $_.Name -eq "$processName.exe" }
 
-    # 1. Détecter les NOUVELLES sessions avec processus actif
-    foreach ($sessionId in $activeSessions.Keys) {
-        if (-not $sessionState.ContainsKey($sessionId)) {
-            if ($activeSessions.Count -eq 1) {
-                Write-Log "[+] Nouvelle session detectee : SessionId=$sessionId (periode de grace de $newSessionGracePeriod s)"
-                $sessionState[$sessionId] = @{
-                    LastSeen = $now
-                    IsMonitoredIntensively = $false
-                    IsInGracePeriod = $true
-                }
-            } else {
-                Write-Log "[+] Nouvelle session detectee : SessionId=$sessionId"
-                $sessionState[$sessionId] = @{
-                    LastSeen = $now
-                    IsMonitoredIntensively = $false
-                    IsInGracePeriod = $false
-                }
-            }
-        } else {
-            $sessionState[$sessionId].LastSeen = $now
-            if ($sessionState[$sessionId].IsMonitoredIntensively) {
-                Write-Log "[OK] Processus reappearu pour SessionId=$sessionId - monitoring intensif annule"
-                $sessionState[$sessionId].IsMonitoredIntensively = $false
+        foreach ($process in $processes) {
+            $sessionId = ($process.SessionId -as [int])
+            if ($sessionId -lt 1) { continue }
+
+            $activeSessions[$sessionId] = @{
+                ProcessId = $process.ProcessId
+                User      = (Get-ProcessUser -ProcessId $process.ProcessId)
             }
         }
-    }
 
-    # 2. Vérifier les sessions connues
-    foreach ($sessionId in @($sessionState.Keys)) {
-        $sessionInfo = $sessionState[$sessionId]
-
-        if (-not $activeSessions.ContainsKey($sessionId)) {
-            $elapsed = ($now - $sessionInfo.LastSeen).TotalSeconds
-
-            if ($sessionInfo.IsInGracePeriod) {
-                Write-Log "[ATTENTION] Session $sessionId : processus disparu pendant periode de grace ($([int]$elapsed)s / $newSessionGracePeriod s)"
-                if ($elapsed -ge $newSessionGracePeriod) {
-                    $sessionState[$sessionId].IsInGracePeriod = $false
-                    Write-Log "[+] Fin de la periode de grace pour SessionId=$sessionId - surveillance active"
+        # 2. Détecter les NOUVELLES sessions ou mises à jour
+        foreach ($sessionId in $activeSessions.Keys) {
+            if (-not $sessionState.ContainsKey($sessionId)) {
+                Write-Log "[+] Nouvelle session détectée : ID=$sessionId, PID=$($activeSessions[$sessionId].ProcessId), User=$($activeSessions[$sessionId].User)" -Level "Normal"
+                $sessionState[$sessionId] = @{
+                    LastSeen         = $now
+                    IsInGracePeriod  = $false
+                    GraceStartLogged = $false
+                    LogoffTriggered  = $false
+                    ProcessId        = $activeSessions[$sessionId].ProcessId
+                    User             = $activeSessions[$sessionId].User
+                    GracePeriodStart = $null
+                    AbsentSince      = $null
                 }
-            }
-            elseif (-not $sessionInfo.IsMonitoredIntensively) {
-                $sessionState[$sessionId].IsMonitoredIntensively = $true
-                $sessionState[$sessionId].IntensiveStart = $now
-                Write-Log "[!] Session $sessionId : processus disparu - monitoring intensif demarre (100ms)"
             }
             else {
-                $intensiveElapsed = ($now - $sessionState[$sessionId].IntensiveStart).TotalSeconds
+                $sessionInfo = $sessionState[$sessionId]
 
-                if ($activeSessions.ContainsKey($sessionId)) {
-                    Write-Log "[OK] Processus reappearu pour SessionId=$sessionId pendant monitoring intensif"
-                    $sessionState[$sessionId].IsMonitoredIntensively = $false
+                # Le process est présent : si on était en grâce, c'est une réapparition => annulation
+                if ($sessionInfo.IsInGracePeriod) {
+                    Write-Log "[OK] Session $sessionId : YubikeyRemovalBehavior a réapparu, annulation de la période de grâce" -Level "Normal"
                 }
-                elseif ($intensiveElapsed -ge $maxIntensiveDuration) {
-                    Write-Log "[!] Session $sessionId : aucun processus detecte apres 500ms -> logoff"
-                    try {
-                        & logoff.exe $sessionId
-                        Write-Log "[OK] Session $sessionId deconnectee avec succes"
+
+                # Mise à jour PID si changé (redémarrage rapide du process)
+                if ($sessionInfo.ProcessId -ne $activeSessions[$sessionId].ProcessId) {
+                    $oldPid = $sessionInfo.ProcessId
+                    $newPid = $activeSessions[$sessionId].ProcessId
+                    Write-Log "[!] ProcessId modifié pour Session ${sessionId} : $oldPid -> $newPid" -Level "Warning"
+                    $sessionInfo.ProcessId = $newPid
+                }
+
+                $sessionInfo.LastSeen         = $now
+                $sessionInfo.IsInGracePeriod  = $false
+                $sessionInfo.GraceStartLogged = $false
+                $sessionInfo.LogoffTriggered  = $false
+                $sessionInfo.GracePeriodStart = $null
+                $sessionInfo.AbsentSince      = $null
+            }
+        }
+
+        # 3. Vérifier les sessions connues qui ne sont plus actives
+        foreach ($sessionId in @($sessionState.Keys)) {
+            $sessionInfo = $sessionState[$sessionId]
+
+            if (-not $activeSessions.ContainsKey($sessionId)) {
+
+                if (-not $sessionInfo.IsInGracePeriod) {
+                    # Première détection de l'absence : démarrage de la période de grâce
+                    $sessionInfo.IsInGracePeriod  = $true
+                    $sessionInfo.GracePeriodStart = $now
+                    $sessionInfo.AbsentSince      = $now
+                }
+
+                $elapsed = ($now - $sessionInfo.GracePeriodStart).TotalSeconds
+
+                if (-not $sessionInfo.GraceStartLogged) {
+                    Write-Log "[!] Début de la période de grâce pour Session $sessionId : YubikeyRemovalBehavior absent (délai: ${newSessionGracePeriod}s, vérif. accélérée activée)" -Level "Warning"
+                    $sessionInfo.GraceStartLogged = $true
+                }
+
+                # --- NOUVEAU : vérification USB physique pendant la période de grâce ---
+                if (-not $sessionInfo.LogoffTriggered) {
+                    $keyPresent = Test-YubikeyPresent
+                    if (-not $keyPresent) {
+                        Write-Log "[!] Clé Yubikey physiquement débranchée détectée pour Session $sessionId -> déclenchement immédiat du logoff" -Level "Warning"
+                        $sessionInfo.LogoffTriggered = Invoke-SessionLogoff -SessionId $sessionId
                     }
-                    catch {
-                        Write-Log "[ERREUR] Impossible de deconnecter la session $sessionId : $_"
-                    }
-                    $sessionState.Remove($sessionId)
+                }
+
+                # Fin de la période de grâce confirmée (process toujours absent après délai) : on déclenche le logoff
+                if ($elapsed -ge $newSessionGracePeriod -and -not $sessionInfo.LogoffTriggered) {
+                    Write-Log "[!] Absence confirmée pour Session $sessionId après ${newSessionGracePeriod}s (YubikeyRemovalBehavior non détecté) -> déclenchement du logoff" -Level "Warning"
+                    $sessionInfo.LogoffTriggered = Invoke-SessionLogoff -SessionId $sessionId
+                }
+
+                # Nettoyage de l'état après le logoff (cooldown avant suppression du suivi)
+                if ($sessionInfo.LogoffTriggered -and $elapsed -ge ($newSessionGracePeriod + $ghostRemovalDelay)) {
+                    Write-Log "[!] Session $sessionId retirée du suivi (fantôme)" -Level "Warning"
+                    $sessionState.Remove($sessionId) | Out-Null
                 }
             }
         }
-    }
 
-    # 3. Nettoyer les sessions fantômes
-    $sessionsToRemove = @()
-    foreach ($sessionId in $sessionState.Keys) {
-        $sessionInfo = $sessionState[$sessionId]
-
-        if ($sessionId -lt 1000) {
-            Write-Log "[DEBUG] Session $sessionId ignoree (session systeme)"
-            continue
-        }
-
-        try {
-            $session = [WMI]"Win32_LogonSession.SessionId='$sessionId'"
-            if (-not $session -and -not $sessionInfo.IsMonitoredIntensively) {
-                $sessionsToRemove += $sessionId
+        # 4. Résumé périodique
+        if (($now - $lastSummaryTime).TotalSeconds -ge $summaryInterval) {
+            $activeSessionsList = $sessionState.Keys | ForEach-Object {
+                $s = $sessionState[$_]
+                $state = if ($s.IsInGracePeriod) { "EN GRACE" } else { "OK" }
+                "ID=$_ (PID=$($s.ProcessId), User=$($s.User), État=$state)"
             }
+            $activeSessionsListStr = $activeSessionsList -join ", "
+            Write-Log "[RESUME] $($sessionState.Count) session(s) suivie(s) : $activeSessionsListStr" -Level "Normal"
+            $lastSummaryTime = $now
         }
-        catch {
-            if (-not $sessionInfo.IsMonitoredIntensively) {
-                $sessionsToRemove += $sessionId
-            }
+
+        # 5. Nettoyage quotidien des logs
+        if ($now.Day -ne $lastCleanupDay) {
+            Cleanup-OldLogs
+            $lastCleanupDay = $now.Day
+        }
+
+        # 6. Sleep adaptatif : rapide si une session est en cours de vérification, lent sinon
+        $anyInGrace = $sessionState.Values | Where-Object { $_.IsInGracePeriod -and -not $_.LogoffTriggered }
+        if ($anyInGrace) {
+            Start-Sleep -Seconds $intensiveCheckInterval
+        }
+        else {
+            Start-Sleep -Seconds $checkInterval
         }
     }
-
-    foreach ($sessionId in $sessionsToRemove) {
-        Write-Log "[NETTOYAGE] Session $sessionId supprimee (n'existe plus dans Windows)"
-        $sessionState.Remove($sessionId)
+    catch {
+        Write-Log "[ERREUR CRITIQUE] Boucle principale : $_" -Level "Error"
+        Write-Log "[DEBUG] StackTrace : $($_.ScriptStackTrace)" -Level "Error"
+        Start-Sleep -Seconds 5
     }
-
-    Start-Sleep -Seconds $checkInterval
 }

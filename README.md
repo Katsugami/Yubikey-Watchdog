@@ -7,11 +7,12 @@
 ## 📌 **À propos**
 
 Le **YubikeyWatchdog** est un **service Windows de sécurité** conçu pour :
-✅ **Surveiller en permanence** le processus **YubiKey Removal Behavior**
-✅ **Déclencher une déconnexion forcée** si ce processus est tué ou arrêté
+✅ **Surveiller en permanence** le processus **YubiKey Removal Behavior** pour chaque session utilisateur
+✅ **Détecter le retrait physique** de la YubiKey en quasi temps réel (< 1s)
+✅ **Déclencher une déconnexion forcée** si le processus est absent ou tué
 ✅ **Forcer les utilisateurs à se reconnecter** avec leur YubiKey
 ✅ **Empêcher la désactivation** par les utilisateurs standards (nécessite des droits admin)
-✅ **Éviter les faux positifs** grâce à la vérification du **PID (Process ID)**
+✅ **Éviter les faux positifs** grâce à une **période de grâce** et une vérification accélérée
 
 ---
 
@@ -22,12 +23,19 @@ Le **YubikeyWatchdog** est un **service Windows de sécurité** conçu pour :
 - Démarre automatiquement à chaque session utilisateur
 - Déclenche un verrouillage ou une déconnexion si la clé est retirée
 
-### 2. **YubikeyWatchdog (notre service)**
-- Vérifie **toutes les 1 seconde** que YubiKey Removal Behavior fonctionne
-- **Stocke le PID du processus** au démarrage
-- **Compare le PID actuel** avec celui enregistré :
-  - Si le PID a changé → **Redémarrage normal** (pas d'action)
-  - Si le processus est absent → **Déconnexion forcée immédiate**
+### 2. **YubikeyWatchdog (notre service — v7.7)**
+- **Surveille chaque session Windows active** indépendamment (multi-session)
+- **Scan normal** : vérifie la présence du processus toutes les **1 seconde**
+- **Scan intensif** : dès qu'une absence est détectée, passe en vérification accélérée à **100ms**
+- **Période de grâce de 5 secondes** avant de déclencher une action, pour absorber :
+  - Les redémarrages normaux du processus (changement de PID)
+  - Les micro-coupures/latences du service Windows
+- **Détection physique du retrait USB** :
+  - Si la YubiKey est physiquement débranchée → **logoff immédiat** (dès confirmation, sans attendre la fin des 5s)
+  - Si le processus redémarre simplement (PID différent) → **aucune action**, juste un log d'information
+  - Si le processus reste absent après les 5s de grâce → **logoff automatique**
+- **Gestion multi-session** : chaque nouvelle session ouverte (`ID`, `PID`, `User`) est détectée et suivie indépendamment
+- **Logs journaliers automatiques** avec purge des logs de plus de **30 jours**
 - **Seuls les administrateurs** peuvent :
   - Arrêter le service
   - Désactiver le démarrage automatique
@@ -40,6 +48,7 @@ Le **YubikeyWatchdog** est un **service Windows de sécurité** conçu pour :
 - **Sécurité renforcée** : Empêcher les utilisateurs de contourner la protection YubiKey
 - **Environnements critiques** : Postes administratifs, salles serveurs
 - **Contrôle strict** : Obliger les utilisateurs à garder leur YubiKey branchée
+- **Multi-utilisateurs** : Fonctionne même avec plusieurs sessions ouvertes simultanément (RDP, Fast User Switching, etc.)
 
 ---
 
@@ -60,8 +69,9 @@ Le **YubikeyWatchdog** est un **service Windows de sécurité** conçu pour :
 2. [Installation](#-installation)
 3. [Gestion du service](#-gestion-du-service)
 4. [Lecture des logs](#-lecture-des-logs)
-5. [Dépannage](#-dépannage)
-6. [Désinstallation](#-désinstallation)
+5. [Test manuel du script](#-test-manuel-du-script)
+6. [Dépannage](#-dépannage)
+7. [Désinstallation](#-désinstallation)
 
 ---
 
@@ -174,14 +184,52 @@ C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
 ### Lire les logs en temps réel
 
 ```powershell
-Get-Content "C:\ProgramData\YubikeyWatchdog\watchdog.log" -Wait -Tail 50
+Get-Content "C:\ProgramData\YubikeyWatchdog\watchdog_$(Get-Date -Format 'yyyy-MM-dd').log" -Wait -Tail 50
 ```
 
 ### Emplacement des logs
 
 ```
-C:\ProgramData\YubikeyWatchdog\watchdog.log
+C:\ProgramData\YubikeyWatchdog\watchdog_AAAA-MM-JJ.log
 ```
+
+> Un fichier de log est créé **chaque jour**. Les logs de plus de **30 jours** sont automatiquement supprimés.
+
+### Niveaux de log
+
+| Niveau | Signification |
+|--------|--------------|
+| `[Normal]` | Événement standard (démarrage, session détectée, résumé périodique) |
+| `[Warning]` | Période de grâce, changement de PID, retrait physique détecté, logoff déclenché |
+
+---
+
+## 🧪 **Test manuel du script**
+
+Avant de faire tourner le script en service, il est recommandé de le tester manuellement.
+
+### Arrêter le service (s'il tourne déjà)
+
+```powershell
+.\nssm.exe stop "YubikeyWatchdog"
+```
+
+### Lancer le script manuellement
+
+```powershell
+powershell.exe -ExecutionPolicy Bypass -File "C:\Program Files\Yubico\Yubikey Watchdog\script\watchdog.ps1"
+```
+
+> Le script tourne en boucle infinie (`while ($true)`), les logs s'affichent en direct dans la console.
+> Pour arrêter : `Ctrl+C`
+
+### Redémarrer le service après le test
+
+```powershell
+.\nssm.exe start "YubikeyWatchdog"
+```
+
+⚠️ **Ne jamais faire tourner le script manuellement en même temps que le service** : cela crée deux instances simultanées qui vont se marcher dessus (double logoff, logs mélangés).
 
 ---
 
@@ -196,6 +244,7 @@ C:\ProgramData\YubikeyWatchdog\watchdog.log
 | **Erreur PowerShell** | Stratégie d'exécution bloquante | Vérifier `-ExecutionPolicy Bypass` |
 | **Service s'arrête immédiatement** | Erreur dans le script | Consulter les logs |
 | **Permission refusée** | PowerShell non en admin | Relancer PowerShell en admin |
+| **Déconnexion inattendue** | Faux positif à surveiller | Consulter les logs, vérifier si ça coïncide avec une mise en veille/réveil |
 
 ### Vérifier le statut du service
 
@@ -237,15 +286,6 @@ C:\ProgramData\YubikeyWatchdog\watchdog.log
 
 > **🔄** Le service redémarre automatiquement en cas d'erreur
 
-> **🔍** Le service vérifie le **PID** pour éviter les faux positifs
+> **🔍** Le service utilise une **période de grâce de 5s** + détection physique du retrait USB pour éviter les faux positifs
 
----
-*Document généré pour Notepad++ — Version 2.0 — Juillet 2026*
-```
-
-Ce README est :
-- **Complet** avec toutes les sections nécessaires
-- **Clair** avec des explications détaillées
-- **Pratique** avec des commandes prêtes à l'emploi
-- **Optimisé** pour Notepad++ (formatage markdown simple)
-- **À jour** avec la vérification du PID
+> **🧪** Version actuellement en **phase de test de stabilité** longue durée avant déploiement définitif
