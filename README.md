@@ -1,291 +1,180 @@
-```markdown
-# 🔐 **YubikeyWatchdog - Service de surveillance YubiKey**
-*Un service Windows pour surveiller en continu la présence d'une YubiKey et déclencher des actions automatiques*
+# 🔐 YubikeyWatchdog
+
+**Service Windows de surveillance YubiKey** — détecte le retrait physique de la clé et force une déconnexion de session automatique.
+
+![Platform](https://img.shields.io/badge/platform-Windows-blue)
+![PowerShell](https://img.shields.io/badge/PowerShell-5.1%2B-blue)
+![Status](https://img.shields.io/badge/status-testing-yellow)
 
 ---
 
-## 📌 **À propos**
+## Table des matières
 
-Le **YubikeyWatchdog** est un **service Windows de sécurité** conçu pour :
-✅ **Surveiller en permanence** le processus **YubiKey Removal Behavior** pour chaque session utilisateur
-✅ **Détecter le retrait physique** de la YubiKey en quasi temps réel (< 1s)
-✅ **Déclencher une déconnexion forcée** si le processus est absent ou tué
-✅ **Forcer les utilisateurs à se reconnecter** avec leur YubiKey
-✅ **Empêcher la désactivation** par les utilisateurs standards (nécessite des droits admin)
-✅ **Éviter les faux positifs** grâce à une **période de grâce** et une vérification accélérée
+- [À propos](#à-propos)
+- [Fonctionnement](#fonctionnement)
+- [Cas d'usage](#cas-dusage)
+- [Prérequis](#prérequis)
+- [Installation](#installation)
+- [Gestion du service](#gestion-du-service)
+- [Logs](#logs)
+- [Test manuel](#test-manuel-du-script)
+- [Dépannage](#dépannage)
+- [Désinstallation](#désinstallation)
+- [Licence](#licence)
 
----
+## À propos
 
-## 🎯 **Fonctionnement détaillé**
+**YubikeyWatchdog** est un service Windows de sécurité qui :
 
-### 1. **YubiKey Removal Behavior**
-- Application native Windows qui surveille la présence de la YubiKey
-- Démarre automatiquement à chaque session utilisateur
-- Déclenche un verrouillage ou une déconnexion si la clé est retirée
+- Surveille en permanence le processus **YubiKey Removal Behavior** pour chaque session utilisateur
+- Détecte le retrait physique de la YubiKey en quasi temps réel (< 1s)
+- Déclenche une déconnexion forcée si le processus est absent ou tué
+- Force les utilisateurs à se reconnecter avec leur YubiKey
+- Empêche la désactivation par les utilisateurs standards (droits admin requis)
+- Évite les faux positifs grâce à une période de grâce et une vérification accélérée
 
-### 2. **YubikeyWatchdog (notre service — v7.7)**
+## Fonctionnement
+
+### YubiKey Removal Behavior
+
+Application native Windows qui surveille la présence de la YubiKey, démarre à chaque session utilisateur et déclenche un verrouillage/déconnexion si la clé est retirée.
+
+### YubikeyWatchdog (v7.7)
+
 - **Surveille chaque session Windows active** indépendamment (multi-session)
 - **Scan normal** : vérifie la présence du processus toutes les **1 seconde**
 - **Scan intensif** : dès qu'une absence est détectée, passe en vérification accélérée à **100ms**
-- **Période de grâce de 5 secondes** avant de déclencher une action, pour absorber :
-  - Les redémarrages normaux du processus (changement de PID)
-  - Les micro-coupures/latences du service Windows
+- **Période de grâce de 5 secondes** avant toute action, pour absorber :
+  - les redémarrages normaux du processus (changement de PID)
+  - les micro-coupures/latences du service Windows
 - **Détection physique du retrait USB** :
-  - Si la YubiKey est physiquement débranchée → **logoff immédiat** (dès confirmation, sans attendre la fin des 5s)
-  - Si le processus redémarre simplement (PID différent) → **aucune action**, juste un log d'information
-  - Si le processus reste absent après les 5s de grâce → **logoff automatique**
-- **Gestion multi-session** : chaque nouvelle session ouverte (`ID`, `PID`, `User`) est détectée et suivie indépendamment
-- **Logs journaliers automatiques** avec purge des logs de plus de **30 jours**
-- **Seuls les administrateurs** peuvent :
-  - Arrêter le service
-  - Désactiver le démarrage automatique
-  - Modifier la configuration
+  - clé débranchée physiquement → logoff immédiat, sans attendre la fin des 5s
+  - processus qui redémarre simplement (PID différent) → aucune action, juste un log d'info
+  - processus toujours absent après 5s → logoff automatique
+- **Gestion multi-session** : chaque session (`ID`, `PID`, `User`) est suivie indépendamment
+- **Logs journaliers automatiques**, purge après **30 jours**
+- Seuls les **administrateurs** peuvent arrêter le service, désactiver le démarrage auto ou modifier la config
 
----
+## Cas d'usage
 
-## 🔒 **Cas d'usage**
+- Empêcher le contournement de la protection YubiKey
+- Postes administratifs, salles serveurs
+- Environnements multi-utilisateurs (RDP, Fast User Switching)
 
-- **Sécurité renforcée** : Empêcher les utilisateurs de contourner la protection YubiKey
-- **Environnements critiques** : Postes administratifs, salles serveurs
-- **Contrôle strict** : Obliger les utilisateurs à garder leur YubiKey branchée
-- **Multi-utilisateurs** : Fonctionne même avec plusieurs sessions ouvertes simultanément (RDP, Fast User Switching, etc.)
+## Prérequis
 
----
+- Windows 10/11 ou Server 2019/2022
+- YubiKey (tout modèle compatible)
+- PowerShell 5.1+
+- [NSSM](https://nssm.cc/) (fourni dans le dossier d'installation)
+- Droits administrateur
 
-## ⚠️ **Dépendances**
+## Installation
 
-- **YubiKey Removal Behavior** (fournis dans le dossier `scripts/`)
-  - Application native Windows qui surveille la YubiKey
-  - Doit être lancé au démarrage de chaque session
-- **Une YubiKey branchée** :
-  - Tous les modèles compatibles (YubiKey 5, Security Key, etc.)
-  - Doit rester connectée pour éviter les déconnexions
+### 1. Extraction
 
----
+Extraire l'archive dans `C:\Program Files\Yubico\Yubikey Watchdog`, en vérifiant la présence de :
 
-## 📋 **Table des matières**
+```
+nssm.exe
+script\watchdog.ps1
+```
 
-1. [Prérequis](#-prérequis)
-2. [Installation](#-installation)
-3. [Gestion du service](#-gestion-du-service)
-4. [Lecture des logs](#-lecture-des-logs)
-5. [Test manuel du script](#-test-manuel-du-script)
-6. [Dépannage](#-dépannage)
-7. [Désinstallation](#-désinstallation)
+### 2. PowerShell en administrateur
 
----
+Clic droit sur le menu Démarrer → **Terminal Windows (Admin)**, puis valider l'UAC.
 
-## ⚙️ **Prérequis**
-
-- **Windows** (testé sur Windows 10/11 et Server 2019/2022)
-- **YubiKey** (toute modèle compatible)
-- **PowerShell 5.1+** (inclus par défaut)
-- **NSSM** (fournis dans le dossier d'installation)
-- **Droits administrateur** pour l'installation
-
----
-
-## 🚀 **Installation**
-
-### Étape 1 — Extraction des fichiers
-
-1. **Télécharger** l'archive du YubikeyWatchdog
-2. **Extraire** le contenu dans `C:\Program Files\Yubico\Yubikey Watchdog`
-3. **Vérifier** que les fichiers suivants sont présents :
-   - `nssm.exe`
-   - `script\watchdog.ps1`
-
-### Étape 2 — Ouvrir PowerShell en administrateur
-
-1. Faire un **clic droit** sur le menu Démarrer
-2. Sélectionner **"Terminal Windows (Admin)"** ou **"Windows PowerShell (Admin)"**
-3. Si un contrôle UAC apparaît, cliquer sur **"Oui"**
-
-### Étape 3 — Se déplacer dans le dossier d'installation
+### 3. Se placer dans le dossier
 
 ```powershell
 cd "C:\Program Files\Yubico\Yubikey Watchdog"
 ```
 
-### Étape 4 — Exécuter les commandes d'installation
+### 4. Créer et configurer le service
 
 ```powershell
-# 1. Créer le service
 .\nssm.exe install "YubikeyWatchdog" powershell
-
-# 2. Configurer les paramètres
 .\nssm.exe set "YubikeyWatchdog" AppParameters "-ExecutionPolicy Bypass -File `"C:\Program Files\Yubico\Yubikey Watchdog\script\watchdog.ps1`""
-
-# 3. Configurer le démarrage automatique
 .\nssm.exe set "YubikeyWatchdog" Start SERVICE_AUTO_START
-
-# 4. Redémarrage automatique en cas d'erreur
 .\nssm.exe set "YubikeyWatchdog" AppExit Default Restart
 ```
 
-### Étape 5 — Vérifier le chemin (si nécessaire)
-
-Si le chemin contient des espaces :
-
-```powershell
-.\nssm edit YubikeyWatchdog
-```
-
-> **Dans la fenêtre nssm :**
-> - Aller dans le champ **"Path"** ou **"Arguments"**
-> - **Ajouter des guillemets autour du chemin** :
->   ```
->   "C:\Program Files\Yubico\Yubikey Watchdog\script\watchdog.ps1"
->   ```
-> - Cliquer sur **"Install service"** pour sauvegarder
-
-### Étape 6 — Démarrer le service
+### 5. Démarrer le service
 
 ```powershell
 .\nssm.exe start "YubikeyWatchdog"
 ```
 
----
+> Si le chemin pose problème (espaces), utiliser `.\nssm edit YubikeyWatchdog` et vérifier les guillemets dans le champ **Arguments**.
 
-## 🛠️ **Gestion du service**
-
-### Commandes principales
+## Gestion du service
 
 ```powershell
-# ▶️ Démarrer le service
-.\nssm.exe start "YubikeyWatchdog"
-
-# ⏹️ Arrêter le service
-.\nssm.exe stop "YubikeyWatchdog"
-
-# 🔄 Redémarrer le service
-.\nssm.exe restart "YubikeyWatchdog"
-
-# 📊 Vérifier le statut du service
-.\nssm.exe status "YubikeyWatchdog"
-
-# ⚙️ Éditer la configuration
-.\nssm edit YubikeyWatchdog
-
-# 🗑️ Supprimer le service (avec confirmation)
-.\nssm.exe remove "YubikeyWatchdog" confirm
+.\nssm.exe start "YubikeyWatchdog"      # Démarrer
+.\nssm.exe stop "YubikeyWatchdog"       # Arrêter
+.\nssm.exe restart "YubikeyWatchdog"    # Redémarrer
+.\nssm.exe status "YubikeyWatchdog"     # Statut
+.\nssm edit YubikeyWatchdog             # Éditer la config
+.\nssm.exe remove "YubikeyWatchdog" confirm  # Supprimer
 ```
 
-### Chemin de l'exécutable PowerShell
-
-```
-C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
-```
-
----
-
-## 📖 **Lecture des logs**
-
-### Lire les logs en temps réel
+## Logs
 
 ```powershell
 Get-Content "C:\ProgramData\YubikeyWatchdog\watchdog_$(Get-Date -Format 'yyyy-MM-dd').log" -Wait -Tail 50
 ```
 
-### Emplacement des logs
-
-```
-C:\ProgramData\YubikeyWatchdog\watchdog_AAAA-MM-JJ.log
-```
-
-> Un fichier de log est créé **chaque jour**. Les logs de plus de **30 jours** sont automatiquement supprimés.
-
-### Niveaux de log
+Emplacement : `C:\ProgramData\YubikeyWatchdog\watchdog_AAAA-MM-JJ.log`
+Rotation automatique après **30 jours**.
 
 | Niveau | Signification |
-|--------|--------------|
-| `[Normal]` | Événement standard (démarrage, session détectée, résumé périodique) |
-| `[Warning]` | Période de grâce, changement de PID, retrait physique détecté, logoff déclenché |
+|---|---|
+| `[Normal]` | Démarrage, session détectée, résumé périodique |
+| `[Warning]` | Grâce, changement de PID, retrait physique, logoff |
 
----
-
-## 🧪 **Test manuel du script**
-
-Avant de faire tourner le script en service, il est recommandé de le tester manuellement.
-
-### Arrêter le service (s'il tourne déjà)
+## Test manuel du script
 
 ```powershell
 .\nssm.exe stop "YubikeyWatchdog"
-```
-
-### Lancer le script manuellement
-
-```powershell
 powershell.exe -ExecutionPolicy Bypass -File "C:\Program Files\Yubico\Yubikey Watchdog\script\watchdog.ps1"
 ```
 
-> Le script tourne en boucle infinie (`while ($true)`), les logs s'affichent en direct dans la console.
-> Pour arrêter : `Ctrl+C`
-
-### Redémarrer le service après le test
+`Ctrl+C` pour arrêter, puis relancer le service :
 
 ```powershell
 .\nssm.exe start "YubikeyWatchdog"
 ```
 
-⚠️ **Ne jamais faire tourner le script manuellement en même temps que le service** : cela crée deux instances simultanées qui vont se marcher dessus (double logoff, logs mélangés).
+⚠️ Ne jamais faire tourner le script manuellement **et** le service en même temps (double logoff, logs mélangés).
 
----
-
-## 🔍 **Dépannage**
-
-### Erreurs courantes et solutions
+## Dépannage
 
 | Erreur | Cause probable | Solution |
-|--------|---------------|----------|
-| **Service ne démarre pas** | Chemin incorrect ou guillemets manquants | Vérifier le chemin dans `nssm edit` et ajouter `" "` |
-| **Fichier introuvable** | Le script n'est pas dans `script\` | Vérifier la structure des dossiers |
-| **Erreur PowerShell** | Stratégie d'exécution bloquante | Vérifier `-ExecutionPolicy Bypass` |
-| **Service s'arrête immédiatement** | Erreur dans le script | Consulter les logs |
-| **Permission refusée** | PowerShell non en admin | Relancer PowerShell en admin |
-| **Déconnexion inattendue** | Faux positif à surveiller | Consulter les logs, vérifier si ça coïncide avec une mise en veille/réveil |
+|---|---|---|
+| Service ne démarre pas | Chemin/guillemets incorrects | Vérifier via `nssm edit` |
+| Fichier introuvable | Script mal placé | Vérifier `script\watchdog.ps1` |
+| Erreur PowerShell | Execution Policy | Vérifier `-ExecutionPolicy Bypass` |
+| Service s'arrête aussitôt | Erreur dans le script | Consulter les logs |
+| Permission refusée | PowerShell non admin | Relancer en admin |
+| Déconnexion inattendue | Faux positif | Vérifier logs / veille-réveil |
 
-### Vérifier le statut du service
+## Désinstallation
 
 ```powershell
-.\nssm.exe status "YubikeyWatchdog"
+.\nssm.exe stop "YubikeyWatchdog"
+.\nssm.exe remove "YubikeyWatchdog" confirm
+Remove-Item -Recurse -Force "C:\Program Files\Yubico\Yubikey Watchdog"
+Remove-Item -Recurse -Force "C:\ProgramData\YubikeyWatchdog"
 ```
 
----
+## Notes
 
-## 🗑️ **Désinstallation**
+- Toujours lancer PowerShell en administrateur
+- Démarrage automatique avec Windows
+- Redémarrage auto en cas d'erreur
+- Période de grâce de 5s + détection physique USB contre les faux positifs
+- Version actuellement en **phase de test de stabilité** longue durée
 
-1. Arrêter le service :
-   ```powershell
-   .\nssm.exe stop "YubikeyWatchdog"
-   ```
+## Licence
 
-2. Supprimer le service :
-   ```powershell
-   .\nssm.exe remove "YubikeyWatchdog" confirm
-   ```
-
-3. Supprimer le dossier d'installation :
-   ```powershell
-   Remove-Item -Recurse -Force "C:\Program Files\Yubico\Yubikey Watchdog"
-   ```
-
-4. Supprimer les logs :
-   ```powershell
-   Remove-Item -Recurse -Force "C:\ProgramData\YubikeyWatchdog"
-   ```
-
----
-
-## 📌 **Notes importantes**
-
-> **⚠️** Toujours lancer PowerShell en tant qu'administrateur
-
-> **💡** Le service démarre **automatiquement** avec Windows
-
-> **🔄** Le service redémarre automatiquement en cas d'erreur
-
-> **🔍** Le service utilise une **période de grâce de 5s** + détection physique du retrait USB pour éviter les faux positifs
-
-> **🧪** Version actuellement en **phase de test de stabilité** longue durée avant déploiement définitif
+À définir (MIT, GPL, usage interne...).
