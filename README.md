@@ -1,7 +1,3 @@
-Voici une version épurée, avec des badges shields.io comme dans ton exemple, et beaucoup moins d'emojis (juste un par section pour repère visuel). Copie tout d'un bloc — commandes en indenté pour éviter les conflits de backticks.
-
----
-
 # 🔐 YubikeyWatchdog
 
 **Service Windows de surveillance YubiKey** — détecte le retrait physique de la clé et force une déconnexion de session automatique.
