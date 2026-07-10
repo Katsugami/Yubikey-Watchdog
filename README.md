@@ -1,138 +1,135 @@
+Voici le même README, mais avec des emojis dans les titres comme dans ta version originale. Copie tout d'un seul bloc — j'ai gardé les listes de commandes en indenté (4 espaces) pour éviter les conflits de triples backticks.
+
+---
+
 # 🔐 YubikeyWatchdog
 
-Service Windows de surveillance YubiKey — détecte le retrait physique de la clé et force une déconnexion de session automatique.
+*Service Windows de surveillance YubiKey — détecte le retrait physique de la clé et force une déconnexion de session automatique.*
 
 `platform: Windows` `PowerShell: 5.1+` `status: testing`
 
 ---
 
-## Table des matières
+## 📋 Table des matières
 
-- [À propos](#à-propos)
-- [Fonctionnement](#fonctionnement)
-- [Cas d'usage](#cas-dusage)
-- [Dépendances](#dépendances)
-- [Prérequis](#prérequis)
-- [Utilisation du gestionnaire (install.bat)](#utilisation-du-gestionnaire-installbat)
-- [Configuration (config.json)](#configuration-configjson)
-- [Gestion manuelle du service (NSSM)](#gestion-manuelle-du-service-nssm)
-- [Logs](#logs)
-- [Test manuel](#test-manuel)
-- [Dépannage](#dépannage)
-- [Désinstallation](#désinstallation)
-- [Notes importantes](#notes-importantes)
+- [📌 À propos](#-à-propos)
+- [🎯 Fonctionnement](#-fonctionnement)
+- [🔒 Cas d'usage](#-cas-dusage)
+- [⚠️ Dépendances](#-dépendances)
+- [⚙️ Prérequis](#-prérequis)
+- [🚀 Utilisation du gestionnaire (install.bat)](#-utilisation-du-gestionnaire-installbat)
+- [🧩 Configuration (config.json)](#-configuration-configjson)
+- [🛠️ Gestion manuelle du service (NSSM)](#-gestion-manuelle-du-service-nssm)
+- [📖 Logs](#-logs)
+- [🧪 Test manuel](#-test-manuel)
+- [🔍 Dépannage](#-dépannage)
+- [🗑️ Désinstallation](#-désinstallation)
+- [📌 Notes importantes](#-notes-importantes)
 
 ---
 
-## À propos
+## 📌 À propos
 
 **YubikeyWatchdog** est un service Windows de sécurité qui :
 
-- Surveille en permanence le processus **YubiKey Removal Behavior** pour chaque session utilisateur
-- Détecte le retrait physique de la YubiKey en quasi temps réel (< 1s)
-- Déclenche une déconnexion forcée si le processus est absent ou tué
-- Force les utilisateurs à se reconnecter avec leur YubiKey
-- Empêche la désactivation par les utilisateurs standards (droits admin requis)
-- Évite les faux positifs grâce à une période de grâce et une vérification accélérée
+- ✅ Surveille en permanence le processus **YubiKey Removal Behavior** pour chaque session utilisateur
+- ✅ Détecte le retrait physique de la YubiKey en quasi temps réel (< 1s)
+- ✅ Déclenche une déconnexion forcée si le processus est absent ou tué
+- ✅ Force les utilisateurs à se reconnecter avec leur YubiKey
+- ✅ Empêche la désactivation par les utilisateurs standards (droits admin requis)
+- ✅ Évite les faux positifs grâce à une période de grâce et une vérification accélérée
 
 ---
 
-## Fonctionnement
+## 🎯 Fonctionnement
 
-### YubiKey Removal Behavior
+### 1️⃣ YubiKey Removal Behavior
 
 - Application native Windows qui surveille la présence de la YubiKey
 - Démarre automatiquement à chaque session utilisateur
 - Déclenche un verrouillage ou une déconnexion si la clé est retirée
 
-### YubikeyWatchdog (notre service — v7.8)
+### 2️⃣ YubikeyWatchdog (notre service — v7.8)
 
-- Surveille chaque session Windows active indépendamment (multi-session)
-- **Scan normal** : vérifie la présence du processus toutes les 1 seconde
-- **Scan intensif** : dès qu'une absence est détectée, passe en vérification accélérée à 100ms
-- **Période de grâce de 5 secondes** avant de déclencher une action, pour absorber :
+- 🔎 Surveille chaque session Windows active indépendamment (multi-session)
+- ⏱️ **Scan normal** : vérifie la présence du processus toutes les 1 seconde
+- ⚡ **Scan intensif** : dès qu'une absence est détectée, passe en vérification accélérée à 100ms
+- 🕐 **Période de grâce de 5 secondes** avant de déclencher une action, pour absorber :
   - Les redémarrages normaux du processus (changement de PID)
   - Les micro-coupures/latences du service Windows
-- **Détection physique du retrait USB** :
-  - Si la YubiKey est physiquement débranchée → logoff immédiat (dès confirmation, sans attendre la fin des 5s)
-  - Si le processus redémarre simplement (PID différent) → aucune action, juste un log d'information
+- 🔌 **Détection physique du retrait USB** :
+  - Si la YubiKey est physiquement débranchée → logoff immédiat
+  - Si le processus redémarre simplement (PID différent) → aucune action, juste un log
   - Si le processus reste absent après les 5s de grâce → logoff automatique
-- **Gestion multi-session** : chaque nouvelle session ouverte (ID, PID, User) est détectée et suivie indépendamment
-- **Configuration externalisée** : personnalisation possible via un fichier `config.json`, sans modifier le code
-- **Logs journaliers automatiques** avec purge des logs de plus de 30 jours
-- Seuls les administrateurs peuvent :
-  - Arrêter le service
-  - Désactiver le démarrage automatique
-  - Modifier la configuration
+- 👥 **Gestion multi-session** : chaque nouvelle session (ID, PID, User) est suivie indépendamment
+- 🧩 **Configuration externalisée** via `config.json`, sans modifier le code
+- 📝 **Logs journaliers automatiques** avec purge après 30 jours
+- 🔐 Seuls les administrateurs peuvent arrêter le service, désactiver le démarrage auto ou modifier la config
 
 ---
 
-## Cas d'usage
+## 🔒 Cas d'usage
 
-- **Sécurité renforcée** : empêcher les utilisateurs de contourner la protection YubiKey
-- **Environnements critiques** : postes administratifs, salles serveurs
-- **Contrôle strict** : obliger les utilisateurs à garder leur YubiKey branchée
-- **Multi-utilisateurs** : fonctionne même avec plusieurs sessions ouvertes simultanément (RDP, Fast User Switching, etc.)
+- 🛡️ **Sécurité renforcée** : empêcher les utilisateurs de contourner la protection YubiKey
+- 🏢 **Environnements critiques** : postes administratifs, salles serveurs
+- 🔑 **Contrôle strict** : obliger les utilisateurs à garder leur YubiKey branchée
+- 👥 **Multi-utilisateurs** : fonctionne avec plusieurs sessions ouvertes (RDP, Fast User Switching...)
 
 ---
 
-## Dépendances
+## ⚠️ Dépendances
 
 - **YubiKey Removal Behavior** (fourni dans `payload/script/`)
-  - Application native Windows qui surveille la YubiKey
   - Doit être lancé au démarrage de chaque session
 - **Une YubiKey branchée**
   - Tous les modèles compatibles (YubiKey 5, Security Key, etc.)
-  - Doit rester connectée pour éviter les déconnexions
 
 ---
 
-## Prérequis
+## ⚙️ Prérequis
 
-- Windows (testé sur Windows 10/11 et Server 2019/2022)
-- YubiKey (tout modèle compatible)
-- PowerShell 5.1+ (inclus par défaut)
-- NSSM (fourni dans `payload/nssm.exe`)
-- Droits administrateur pour l'installation (le `.bat` s'élève automatiquement)
+- 🖥️ Windows (testé sur Windows 10/11 et Server 2019/2022)
+- 🔑 YubiKey (tout modèle compatible)
+- 💻 PowerShell 5.1+ (inclus par défaut)
+- 📦 NSSM (fourni dans `payload/nssm.exe`)
+- 🔐 Droits administrateur (le `.bat` s'élève automatiquement)
 
 ---
 
-## Utilisation du gestionnaire (install.bat)
+## 🚀 Utilisation du gestionnaire (install.bat)
 
-Le moyen recommandé d'installer, mettre à jour ou gérer le service est le script `install.bat` fourni à la racine de l'archive. Il s'occupe de tout automatiquement (élévation admin, copie des fichiers, configuration NSSM, description du service, etc.).
+Le moyen recommandé d'installer, mettre à jour ou gérer le service est `install.bat`, fourni à la racine de l'archive.
 
-### Lancement
+### ▶️ Lancement
 
 1. Double-cliquer sur `install.bat`
-2. Une demande d'élévation UAC apparaît → cliquer sur **Oui**
-3. Le menu principal s'affiche avec l'état actuel du service et du dossier d'installation :
+2. Accepter l'élévation UAC
+3. Le menu principal s'affiche avec l'état actuel :
 
-    YubikeyWatchdog
-    ============================================
-    Service   : NON INSTALLE
-    Dossier   : ABSENT
-    ============================================
+        YubikeyWatchdog
+        ============================================
+        Service   : NON INSTALLE
+        Dossier   : ABSENT
+        ============================================
 
-      1. Installer
-      2. Quitter
+          1. Installer
+          2. Quitter
 
-### Options du menu
-
-Le menu s'adapte dynamiquement selon l'état détecté :
+### 🧭 Options du menu
 
 | Option | Disponible quand... | Action |
 |---|---|---|
-| Installer | Le dossier d'installation est absent | Copie les fichiers, installe et démarre le service |
-| Mettre à jour | Une nouvelle version de `nssm.exe` ou `watchdog.ps1` est détectée | Arrête le service, remplace les fichiers, redémarre le service |
-| Démarrer le service | Le service est installé mais arrêté | Démarre le service |
-| Arrêter le service | Le service est en cours d'exécution | Arrête le service |
-| Redémarrer le service | Le service est en cours d'exécution | Redémarre le service |
-| Éditer le service (nssm edit) | Le service est installé | Ouvre l'éditeur graphique NSSM |
-| Voir les logs en temps réel | Le service est installé | Affiche en direct le log du jour |
-| Désinstaller | Le service et/ou le dossier existe | Ouvre le sous-menu de désinstallation |
-| Quitter | Toujours | Ferme le gestionnaire |
+| 📥 Installer | Dossier absent | Copie, installe et démarre le service |
+| 🔄 Mettre à jour | Nouvelle version détectée | Remplace les fichiers et redémarre le service |
+| ▶️ Démarrer | Service arrêté | Démarre le service |
+| ⏹️ Arrêter | Service actif | Arrête le service |
+| 🔁 Redémarrer | Service actif | Redémarre le service |
+| ⚙️ Éditer (nssm edit) | Service installé | Ouvre l'éditeur NSSM |
+| 📖 Voir les logs | Service installé | Affiche le log du jour en direct |
+| 🗑️ Désinstaller | Service/dossier présent | Ouvre le sous-menu |
+| ❌ Quitter | Toujours | Ferme le gestionnaire |
 
-### Sous-menu Désinstallation
+### 🗑️ Sous-menu Désinstallation
 
     Desinstallation
     ============================================
@@ -140,33 +137,30 @@ Le menu s'adapte dynamiquement selon l'état détecté :
       2. Supprimer le service et le dossier
       3. Annuler
 
-- **Option 1** : supprime le service Windows (NSSM) mais conserve les fichiers d'installation
-- **Option 2** : supprime tout — service + dossier d'installation complet (les logs sont conservés)
+- **1** : supprime le service, conserve les fichiers
+- **2** : suppression complète (logs conservés)
 
-### Cas d'usage typiques
+### 💡 Cas d'usage typiques
 
-**Première installation :**
-1. Extraire l'archive dans un dossier temporaire
-2. Lancer `install.bat`
-3. Choisir "1. Installer"
-4. Le service démarre automatiquement
+**🆕 Première installation :**
+1. Extraire l'archive
+2. Lancer `install.bat` → "Installer"
+3. Le service démarre automatiquement
 
-**Mise à jour vers une nouvelle version :**
-1. Remplacer les fichiers dans le dossier source
-2. Lancer `install.bat`
-3. Le menu détecte automatiquement la différence et propose "Mettre à jour"
-4. Choisir cette option → le service est arrêté, mis à jour, puis redémarré
+**🔄 Mise à jour :**
+1. Remplacer les fichiers source
+2. Lancer `install.bat` → "Mettre à jour" (proposé automatiquement)
 
-**Vérification rapide de l'état :**
-Il suffit d'ouvrir `install.bat` : l'état du service (RUNNING/STOPPED/NON INSTALLE) et du dossier (COMPLET/INCOMPLET/ABSENT) est affiché immédiatement en haut du menu, en couleur.
+**🔍 Vérification rapide :**
+Ouvrir `install.bat` — l'état s'affiche immédiatement en couleur.
 
 ---
 
-## Configuration (config.json)
+## 🧩 Configuration (config.json)
 
-Depuis la v7.8, il est possible de personnaliser le comportement du service sans modifier le script en créant un fichier `config.json` à côté de `watchdog.ps1` (dans `payload/script/`).
+Depuis la v7.8, il est possible de personnaliser le comportement via un fichier `config.json` placé dans `payload/script/`, à côté de `watchdog.ps1`.
 
-### Exemple de config.json
+### 📄 Exemple
 
     {
         "processName": "YubikeyRemovalBehavior",
@@ -180,145 +174,135 @@ Depuis la v7.8, il est possible de personnaliser le comportement du service sans
         "logFolder": "C:\\ProgramData\\YubikeyWatchdog"
     }
 
-### Paramètres disponibles
+### ⚙️ Paramètres disponibles
 
 | Paramètre | Défaut | Description |
 |---|---|---|
-| processName | YubikeyRemovalBehavior | Nom du processus à surveiller (sans .exe) |
-| checkInterval | 1 | Intervalle (secondes) entre chaque scan en régime normal |
-| intensiveCheckInterval | 0.1 | Intervalle (secondes) entre chaque scan pendant la période de grâce |
-| newSessionGracePeriod | 5 | Délai (secondes) avant de confirmer une absence et déclencher le logoff |
-| ghostRemovalDelay | 5 | Délai (secondes) après la fin de grâce avant de retirer une session fantôme du suivi |
-| summaryInterval | 300 | Intervalle (secondes) entre chaque résumé des sessions suivies dans les logs |
-| logRetentionDays | 30 | Nombre de jours de conservation des fichiers de logs |
-| yubicoVendorId | VID_1050 | Identifiant fabricant USB Yubico utilisé pour la détection physique du retrait |
-| logFolder | C:\ProgramData\YubikeyWatchdog | Dossier de destination des logs |
+| `processName` | YubikeyRemovalBehavior | Nom du processus surveillé (sans .exe) |
+| `checkInterval` | 1 | Intervalle (s) entre scans normaux |
+| `intensiveCheckInterval` | 0.1 | Intervalle (s) pendant la période de grâce |
+| `newSessionGracePeriod` | 5 | Délai (s) avant confirmation du logoff |
+| `ghostRemovalDelay` | 5 | Délai (s) avant retrait d'une session fantôme |
+| `summaryInterval` | 300 | Intervalle (s) entre résumés dans les logs |
+| `logRetentionDays` | 30 | Jours de conservation des logs |
+| `yubicoVendorId` | VID_1050 | ID fabricant USB Yubico |
+| `logFolder` | C:\ProgramData\YubikeyWatchdog | Dossier des logs |
 
-⚠️ Si `config.json` est absent, invalide ou illisible, le script utilise automatiquement les valeurs par défaut et l'indique dans les logs au démarrage.
+⚠️ Si `config.json` est absent/invalide, les valeurs par défaut sont utilisées (loggé au démarrage).
 
-💡 Après modification de `config.json`, il faut redémarrer le service (via `install.bat` ou `nssm restart`) pour que les changements soient pris en compte.
+💡 Un redémarrage du service est nécessaire après modification.
 
 ---
 
-## Gestion manuelle du service (NSSM)
+## 🛠️ Gestion manuelle du service (NSSM)
 
-Bien que `install.bat` couvre la majorité des besoins, voici les commandes NSSM équivalentes pour une gestion manuelle avancée.
-
-### Se déplacer dans le dossier d'installation
+### 📂 Se déplacer dans le dossier
 
     cd "C:\Program Files\Yubico\Yubikey Watchdog\payload"
 
-### Commandes principales
+### ⚡ Commandes principales
 
-    # Démarrer le service
+    # ▶️ Démarrer
     .\nssm.exe start "YubikeyWatchdog"
 
-    # Arrêter le service
+    # ⏹️ Arrêter
     .\nssm.exe stop "YubikeyWatchdog"
 
-    # Redémarrer le service
+    # 🔁 Redémarrer
     .\nssm.exe restart "YubikeyWatchdog"
 
-    # Vérifier le statut du service
+    # 📊 Statut
     .\nssm.exe status "YubikeyWatchdog"
 
-    # Éditer la configuration (chemin, description, redémarrage auto...)
+    # ⚙️ Éditer
     .\nssm.exe edit "YubikeyWatchdog"
 
-    # Supprimer le service (avec confirmation)
+    # 🗑️ Supprimer
     .\nssm.exe remove "YubikeyWatchdog" confirm
 
-### Modifier la description du service
+### 📝 Modifier la description
 
     .\nssm.exe set "YubikeyWatchdog" Description "Surveille la presence de la Yubikey et deconnecte la session en cas de retrait."
 
-### Chemin de l'exécutable PowerShell
+### 💻 Chemin PowerShell
 
     C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
 
 ---
 
-## Logs
+## 📖 Logs
 
-### Via le gestionnaire
+### 🖥️ Via le gestionnaire
 
-Dans `install.bat`, choisir "Voir les logs en temps réel" — affiche automatiquement les 50 dernières lignes du log du jour, en direct.
+`install.bat` → "Voir les logs en temps réel"
 
-### Manuellement
+### ⌨️ Manuellement
 
     Get-Content "C:\ProgramData\YubikeyWatchdog\watchdog_$(Get-Date -Format 'yyyy-MM-dd').log" -Wait -Tail 50
 
-### Emplacement des logs
+### 📂 Emplacement
 
     C:\ProgramData\YubikeyWatchdog\watchdog_AAAA-MM-JJ.log
 
-Un fichier de log est créé chaque jour. Les logs de plus de 30 jours (paramétrable via `config.json`) sont automatiquement supprimés.
+Un fichier par jour, purge automatique après 30 jours (paramétrable).
 
-### Niveaux de log
+### 🏷️ Niveaux de log
 
 | Niveau | Signification |
 |---|---|
-| [Normal] | Événement standard (démarrage, session détectée, résumé périodique) |
-| [Warning] | Période de grâce, changement de PID, retrait physique détecté, logoff déclenché |
-| [Error] | Erreur critique (boucle principale, écriture de log, etc.) |
+| ✅ `[Normal]` | Démarrage, session détectée, résumé périodique |
+| ⚠️ `[Warning]` | Grâce, changement PID, retrait détecté, logoff |
+| ❌ `[Error]` | Erreur critique |
 
 ---
 
-## Test manuel
+## 🧪 Test manuel
 
-Avant de faire tourner le script en service, il est recommandé de le tester manuellement.
-
-### Arrêter le service (s'il tourne déjà)
-
-Via `install.bat` → "Arrêter le service", ou :
+### ⏹️ Arrêter le service
 
     .\nssm.exe stop "YubikeyWatchdog"
 
-### Lancer le script manuellement
+### ▶️ Lancer manuellement
 
     powershell.exe -ExecutionPolicy Bypass -File "C:\Program Files\Yubico\Yubikey Watchdog\payload\script\watchdog.ps1"
 
-Le script tourne en boucle infinie (while ($true)), les logs s'affichent en direct dans la console. Pour arrêter : Ctrl+C
+Boucle infinie, logs en direct. `Ctrl+C` pour arrêter.
 
-### Redémarrer le service après le test
-
-Via `install.bat` → "Démarrer le service", ou :
+### 🔁 Redémarrer le service après test
 
     .\nssm.exe start "YubikeyWatchdog"
 
-⚠️ Ne jamais faire tourner le script manuellement en même temps que le service : cela crée deux instances simultanées qui vont se marcher dessus (double logoff, logs mélangés).
+⚠️ Ne jamais faire tourner le script en même temps que le service (double logoff, logs mélangés).
 
 ---
 
-## Dépannage
+## 🔍 Dépannage
 
-| Erreur | Cause probable | Solution |
+| ❌ Erreur | 🔎 Cause probable | ✅ Solution |
 |---|---|---|
-| Service ne démarre pas | Chemin incorrect ou guillemets manquants | Vérifier via `nssm edit` que le chemin est bien entre guillemets |
-| Fichier introuvable | Le script n'est pas dans `payload/script/` | Vérifier la structure des dossiers, relancer une installation via `install.bat` |
-| Erreur PowerShell | Stratégie d'exécution bloquante | Vérifier que `-ExecutionPolicy Bypass` est présent dans les arguments NSSM |
-| Service s'arrête immédiatement | Erreur dans le script | Consulter les logs, ou tester manuellement |
-| Permission refusée | `install.bat` non lancé en admin | Le script s'élève automatiquement ; sinon relancer en administrateur |
-| Déconnexion inattendue | Faux positif à surveiller | Consulter les logs, vérifier si ça coïncide avec une mise en veille/réveil |
-| config.json ignoré | Fichier mal placé ou JSON invalide | Vérifier l'emplacement et la syntaxe JSON |
-| Description du service manquante | Réinstallation ayant écrasé le service | Relancer `install.bat` à jour ou exécuter `nssm set ... Description` manuellement |
-| Accents illisibles dans les logs | Encodage du fichier .ps1 ou config.json incorrect | Sauvegarder en UTF-8 (avec BOM pour le .ps1) |
+| Service ne démarre pas | Chemin/guillemets incorrects | Vérifier via `nssm edit` |
+| Fichier introuvable | Script mal placé | Vérifier `payload/script/`, relancer `install.bat` |
+| Erreur PowerShell | Policy bloquante | Vérifier `-ExecutionPolicy Bypass` |
+| Service s'arrête immédiatement | Erreur dans le script | Consulter les logs / test manuel |
+| Permission refusée | `install.bat` non admin | Relance auto-élevée normalement |
+| Déconnexion inattendue | Faux positif | Vérifier veille/réveil dans les logs |
+| config.json ignoré | JSON invalide/mal placé | Vérifier emplacement et syntaxe |
+| Description manquante | Réinstallation ancienne version | Relancer `install.bat` à jour |
+| Accents illisibles | Mauvais encodage | Sauvegarder en UTF-8 (BOM pour .ps1) |
 
-### Vérifier le statut du service
+### 📊 Vérifier le statut
 
     .\nssm.exe status "YubikeyWatchdog"
 
 ---
 
-## Désinstallation
+## 🗑️ Désinstallation
 
-### Via le gestionnaire (recommandé)
+### 🖥️ Via le gestionnaire (recommandé)
 
-Lancer `install.bat` → "Désinstaller" → choisir :
-- Supprimer uniquement le service (conserve les fichiers)
-- Supprimer le service et le dossier (suppression complète, hors logs)
+`install.bat` → "Désinstaller" → choisir l'option souhaitée
 
-### Manuellement
+### ⌨️ Manuellement
 
     .\nssm.exe stop "YubikeyWatchdog"
     .\nssm.exe remove "YubikeyWatchdog" confirm
@@ -327,20 +311,16 @@ Lancer `install.bat` → "Désinstaller" → choisir :
 
 ---
 
-## Notes importantes
+## 📌 Notes importantes
 
-> ⚠️ `install.bat` demande automatiquement l'élévation admin — inutile de le lancer manuellement en tant qu'administrateur
+> ⚠️ **Élévation automatique** — `install.bat` s'élève seul, inutile de le lancer en admin manuellement
 >
-> 💡 Le service démarre automatiquement avec Windows
+> 💡 **Démarrage auto** — le service démarre avec Windows
 >
-> 🔄 Le service redémarre automatiquement en cas d'erreur
+> 🔄 **Résilience** — redémarrage automatique en cas d'erreur
 >
-> 🔍 Le service utilise une période de grâce de 5s + détection physique du retrait USB pour éviter les faux positifs
+> 🔍 **Anti-faux-positifs** — période de grâce 5s + détection physique USB
 >
-> 🧩 La configuration peut être personnalisée sans toucher au code via `config.json`
+> 🧩 **Configurable** — personnalisation sans code via `config.json`
 >
-> 🧪 Version actuellement en phase de test de stabilité longue durée avant déploiement définitif
-
----
-
-**Note** : j'ai utilisé des blocs indentés (4 espaces) au lieu de triples backticks pour tout le code/commandes, ce qui te permet de copier l'ensemble du document en un seul bloc sans conflit d'imbrication de ```` ``` ````. Si tu préfères garder des vrais blocs ```` ``` ```` pour la coloration syntaxique sur GitHub, dis-le moi et je peux te fournir une version alternative en un fichier téléchargeable à la place.
+> 🧪 **Statut** — phase de test de stabilité longue durée avant déploiement définitif
