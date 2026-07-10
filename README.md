@@ -1,7 +1,3 @@
-Voici le même README, mais avec des emojis dans les titres comme dans ta version originale. Copie tout d'un seul bloc — j'ai gardé les listes de commandes en indenté (4 espaces) pour éviter les conflits de triples backticks.
-
----
-
 # 🔐 YubikeyWatchdog
 
 *Service Windows de surveillance YubiKey — détecte le retrait physique de la clé et force une déconnexion de session automatique.*
