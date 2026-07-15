@@ -1,6 +1,6 @@
 # 🔐 YubikeyWatchdog
 
-**Service Windows de surveillance YubiKey** — détecte le retrait physique de la clé et force une déconnexion de session automatique.
+**Service Windows de surveillance YubiKey** — détecte le retrait physique de la clé, tente une relance automatique de l'application, et force une déconnexion de session si nécessaire.
 
 ![Platform](https://img.shields.io/badge/platform-Windows-blue)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%2B-blue)
@@ -32,7 +32,8 @@
 
 - Surveille en permanence le processus **YubiKey Removal Behavior** pour chaque session utilisateur
 - Détecte le retrait physique de la YubiKey en quasi temps réel (< 1s)
-- Déclenche une déconnexion forcée si le processus est absent ou tué
+- **Tente une relance automatique** de l'application si le processus disparaît alors que la clé est toujours physiquement présente
+- Déclenche une déconnexion forcée uniquement si le relaunch échoue ou si la clé est réellement absente
 - Force les utilisateurs à se reconnecter avec leur YubiKey
 - Empêche la désactivation par les utilisateurs standards (droits admin requis)
 - Évite les faux positifs grâce à une période de grâce et une vérification accélérée
@@ -47,7 +48,7 @@
 - Démarre automatiquement à chaque session utilisateur
 - Déclenche un verrouillage ou une déconnexion si la clé est retirée
 
-### YubikeyWatchdog (notre service — v7.8)
+### YubikeyWatchdog (notre service — v7.9)
 
 - Surveille chaque session Windows active indépendamment (multi-session)
 - **Scan normal** : vérifie la présence du processus toutes les 1 seconde
@@ -58,8 +59,14 @@
 - **Détection physique du retrait USB** :
   - Si la YubiKey est physiquement débranchée → logoff immédiat
   - Si le processus redémarre simplement (PID différent) → aucune action, juste un log
-  - Si le processus reste absent après les 5s de grâce → logoff automatique
+- **🆕 Relance automatique de l'application (nouveauté v7.9)** :
+  - Si le processus disparaît alors que la YubiKey est **toujours branchée**, le service détecte dynamiquement le chemin de l'exécutable (avec fallback sur un chemin par défaut) et tente de **relancer l'application** dans le contexte de la session utilisateur concernée (via une tâche planifiée temporaire)
+  - Une vérification **anti-doublon** est effectuée après le relaunch : si deux instances tournent pour la même session, la plus ancienne est terminée automatiquement
+  - Si le relaunch réussit → la session reprend son suivi normal, aucun logoff n'est déclenché
+  - Si le relaunch échoue, ou si le processus reste absent après le délai d'attente post-relaunch → **logoff de secours** (comportement identique aux versions précédentes)
+  - Ce mécanisme évite les déconnexions inutiles en cas de crash ou fermeture accidentelle du processus, tout en gardant la sécurité intacte si la clé est réellement retirée
 - **Gestion multi-session** : chaque nouvelle session (ID, PID, User) est suivie indépendamment
+- **Résumé périodique détaillé** : liste chaque session suivie avec User, ID et état (`OK` / `EN GRACE`)
 - **Configuration externalisée** via `config.json`, sans modifier le code
 - **Logs journaliers automatiques** avec purge après 30 jours
 - Seuls les administrateurs peuvent arrêter le service, désactiver le démarrage auto ou modifier la config
@@ -71,6 +78,7 @@
 - **Sécurité renforcée** : empêcher les utilisateurs de contourner la protection YubiKey
 - **Environnements critiques** : postes administratifs, salles serveurs
 - **Contrôle strict** : obliger les utilisateurs à garder leur YubiKey branchée
+- **Continuité de service** : évite les déconnexions abusives en cas de crash du processus alors que la clé reste branchée
 - **Multi-utilisateurs** : fonctionne avec plusieurs sessions ouvertes (RDP, Fast User Switching...)
 
 ---
@@ -156,15 +164,17 @@ Ouvrir `install.bat` — l'état s'affiche immédiatement en couleur.
 
 ## Configuration (config.json)
 
-Depuis la v7.8, il est possible de personnaliser le comportement via un fichier `config.json` placé dans `payload/script/`, à côté de `watchdog.ps1`.
+Il est possible de personnaliser le comportement via un fichier `config.json` placé dans `payload/script/`, à côté de `watchdog.ps1`.
 
 ### Exemple
 
     {
         "processName": "YubikeyRemovalBehavior",
+        "defaultExePath": "C:\\Program Files\\Yubico\\Yubikey Removal Behavior\\YubikeyRemovalBehavior.exe",
         "checkInterval": 1,
         "intensiveCheckInterval": 0.1,
         "newSessionGracePeriod": 5,
+        "relaunchWaitDelay": 5,
         "ghostRemovalDelay": 5,
         "summaryInterval": 300,
         "logRetentionDays": 30,
@@ -177,9 +187,11 @@ Depuis la v7.8, il est possible de personnaliser le comportement via un fichier 
 | Paramètre | Défaut | Description |
 |---|---|---|
 | `processName` | YubikeyRemovalBehavior | Nom du processus surveillé (sans .exe) |
+| `defaultExePath` | Chemin par défaut Yubico | Chemin de secours utilisé pour le relaunch si le chemin dynamique est introuvable |
 | `checkInterval` | 1 | Intervalle (s) entre scans normaux |
 | `intensiveCheckInterval` | 0.1 | Intervalle (s) pendant la période de grâce |
-| `newSessionGracePeriod` | 5 | Délai (s) avant confirmation du logoff |
+| `newSessionGracePeriod` | 5 | Délai (s) avant tentative de relaunch / confirmation logoff |
+| `relaunchWaitDelay` | 5 | Délai (s) après relaunch avant vérification anti-doublon / succès |
 | `ghostRemovalDelay` | 5 | Délai (s) avant retrait d'une session fantôme |
 | `summaryInterval` | 300 | Intervalle (s) entre résumés dans les logs |
 | `logRetentionDays` | 30 | Jours de conservation des logs |
@@ -220,7 +232,7 @@ Un redémarrage du service est nécessaire après modification.
 
 ### Modifier la description
 
-    .\nssm.exe set "YubikeyWatchdog" Description "Surveille la presence de la Yubikey et deconnecte la session en cas de retrait."
+    .\nssm.exe set "YubikeyWatchdog" Description "Surveille la presence de la Yubikey, relance l'application si besoin et deconnecte la session en cas de retrait."
 
 ### Chemin PowerShell
 
@@ -248,9 +260,10 @@ Un fichier par jour, purge automatique après 30 jours (paramétrable).
 
 | Niveau | Signification |
 |---|---|
-| `[Normal]` | Démarrage, session détectée, résumé périodique |
-| `[Warning]` | Grâce, changement PID, retrait détecté, logoff |
-| `[Error]` | Erreur critique |
+| `[Normal]` / `[Info]` | Démarrage, session détectée, tentative de relaunch, résumé périodique |
+| `[Success]` | Relaunch réussi, retour du processus |
+| `[Warning]` | Grâce, changement PID, retrait détecté, logoff, anti-doublon |
+| `[Error]` | Erreur critique, échec de relaunch |
 
 ---
 
@@ -284,6 +297,7 @@ Boucle infinie, logs en direct. `Ctrl+C` pour arrêter.
 | Service s'arrête immédiatement | Erreur dans le script | Consulter les logs / test manuel |
 | Permission refusée | `install.bat` non admin | Relance auto-élevée normalement |
 | Déconnexion inattendue | Faux positif | Vérifier veille/réveil dans les logs |
+| Relaunch échoue systématiquement | `defaultExePath` incorrect ou droits insuffisants | Vérifier le chemin dans `config.json` et les permissions de la tâche planifiée |
 | config.json ignoré | JSON invalide/mal placé | Vérifier emplacement et syntaxe |
 | Description manquante | Réinstallation ancienne version | Relancer `install.bat` à jour |
 | Accents illisibles | Mauvais encodage | Sauvegarder en UTF-8 (BOM pour .ps1) |
@@ -318,6 +332,8 @@ Boucle infinie, logs en direct. `Ctrl+C` pour arrêter.
 > **Résilience** — redémarrage automatique en cas d'erreur
 >
 > **Anti-faux-positifs** — période de grâce 5s + détection physique USB
+>
+> **🆕 Relance automatique** — si la clé reste branchée mais que le processus disparaît, l'application est relancée automatiquement avant tout logoff
 >
 > **Configurable** — personnalisation sans code via `config.json`
 >

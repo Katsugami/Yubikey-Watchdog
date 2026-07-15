@@ -1,0 +1,13 @@
+{
+    "processName": "YubikeyRemovalBehavior",
+    "defaultExePath": "C:\\Program Files\\Yubico\\Yubikey Removal Behavior\\YubikeyRemovalBehavior.exe",
+    "checkInterval": 1,
+    "intensiveCheckInterval": 0.1,
+    "newSessionGracePeriod": 5,
+    "relaunchWaitDelay": 5,
+    "ghostRemovalDelay": 5,
+    "summaryInterval": 300,
+    "logRetentionDays": 30,
+    "yubicoVendorId": "VID_1050",
+    "logFolder": "C:\\ProgramData\\YubikeyWatchdog\\Logs"
+}

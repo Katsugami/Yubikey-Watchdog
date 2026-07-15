@@ -17,7 +17,7 @@ set "INSTALL_DIR=C:\Program Files\Yubico\Yubikey Watchdog"
 set "SOURCE_DIR=%~dp0"
 set "PAYLOAD_SOURCE=%SOURCE_DIR%payload"
 set "README_SOURCE=%SOURCE_DIR%README.md"
-set "LOG_DIR=C:\ProgramData\YubikeyWatchdog"
+set "LOG_DIR=C:\ProgramData\YubikeyWatchdog\Logs"
 
 if "%SOURCE_DIR:~-1%"=="\" set "SOURCE_DIR=%SOURCE_DIR:~0,-1%"
 
